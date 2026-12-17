@@ -1,0 +1,19 @@
+{
+  "name": "insurance-operations",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Painel operacional para corretoras de seguros + motor ass\u00edncrono de alertas e relat\u00f3rios (projeto de portf\u00f3lio).",
+  "scripts": {
+    "install:all": "npm --prefix apps/api install && npm --prefix apps/web install",
+    "dev:api": "npm --prefix apps/api run dev",
+    "dev:worker": "npm --prefix apps/api run dev:worker",
+    "dev:web": "npm --prefix apps/web run start",
+    "build": "npm --prefix apps/api run build && npm --prefix apps/web run build",
+    "test": "npm --prefix apps/api run test && npm --prefix apps/web run test",
+    "db:migrate": "npm --prefix apps/api run db:migrate",
+    "db:seed": "npm --prefix apps/api run db:seed"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

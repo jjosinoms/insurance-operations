@@ -1,0 +1,72 @@
+# Sobe a stack completa localmente: PostgreSQL, Redis, API, worker e frontend.
+# Uso: docker compose up --build
+# Depois: docker compose exec api npx prisma migrate deploy
+#         docker compose exec api npm run db:seed
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: insurance
+      POSTGRES_PASSWORD: insurance
+      POSTGRES_DB: insurance_operations
+    ports:
+      - '5432:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U insurance']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - '6379:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: ./apps/api
+    environment:
+      DATABASE_URL: postgresql://insurance:insurance@db:5432/insurance_operations?schema=public
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-segredo-local-de-desenvolvimento-troque}
+      API_PORT: '3333'
+      CORS_ORIGIN: http://localhost:4200
+    ports:
+      - '3333:3333'
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: ./apps/api
+    command: ['node', 'dist/worker.js']
+    environment:
+      DATABASE_URL: postgresql://insurance:insurance@db:5432/insurance_operations?schema=public
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-segredo-local-de-desenvolvimento-troque}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ./apps/web
+    ports:
+      - '4200:80'
+    depends_on:
+      - api
+
+volumes:
+  pgdata:

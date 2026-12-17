@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: insurance
+          POSTGRES_PASSWORD: insurance
+          POSTGRES_DB: insurance_operations_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U insurance"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+    env:
+      DATABASE_URL: postgresql://insurance:insurance@localhost:5432/insurance_operations_test?schema=public
+      REDIS_URL: redis://localhost:6379
+      JWT_SECRET: segredo-de-ci-com-mais-de-16-caracteres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/api/package-lock.json
+      - name: Instalar dependências da API
+        working-directory: apps/api
+        run: npm ci --no-audit --no-fund
+      - name: Gerar client e aplicar migrações
+        working-directory: apps/api
+        run: |
+          npx prisma generate
+          npx prisma migrate deploy
+      - name: Build da API
+        working-directory: apps/api
+        run: npm run build
+      - name: Testes da API (unitários + integração)
+        working-directory: apps/api
+        run: npm test
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Instalar dependências do frontend
+        working-directory: apps/web
+        run: npm ci --no-audit --no-fund
+      - name: Testes do frontend
+        working-directory: apps/web
+        run: npm test
+      - name: Build do frontend
+        working-directory: apps/web
+        run: npx ng build

@@ -1,0 +1,199 @@
+// Painel operacional de corretoras — modelo de dados (PostgreSQL).
+// Migrações versionadas em prisma/migrations.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  BROKER
+  VIEWER
+}
+
+enum ProductType {
+  AUTO
+  HOME
+  LIFE
+  HEALTH
+  BUSINESS
+}
+
+enum QuoteStatus {
+  DRAFT
+  SENT
+  APPROVED
+  REJECTED
+  EXPIRED
+  CONVERTED
+}
+
+enum PolicyStatus {
+  ACTIVE
+  EXPIRING
+  EXPIRED
+  RENEWED
+  CANCELLED
+}
+
+enum AlertStatus {
+  PENDING
+  SENT
+  DONE
+  FAILED
+}
+
+enum ReportStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  PARTIAL
+  FAILED
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         Role     @default(BROKER)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  quotes     Quote[]
+  reportRuns ReportRun[]
+}
+
+model Client {
+  id        String   @id @default(cuid())
+  name      String
+  document  String   @unique // CPF/CNPJ somente dígitos (validado na API)
+  email     String
+  phone     String?
+  city      String?
+  state     String?  @db.VarChar(2)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  quotes   Quote[]
+  policies Policy[]
+
+  @@index([name])
+}
+
+model Quote {
+  id             String      @id @default(cuid())
+  clientId       String
+  client         Client      @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  createdById    String
+  createdBy      User        @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  productType    ProductType
+  coverageAmount Decimal     @db.Decimal(14, 2)
+  riskScore      Int // 1 (baixo) .. 10 (alto)
+  installments   Int         @default(1)
+  premium        Decimal     @db.Decimal(14, 2) // calculado no servidor
+  status         QuoteStatus @default(DRAFT)
+  validUntil     DateTime
+  notes          String?
+  version        Int         @default(1) // controle otimista de concorrência
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  policy Policy?
+
+  @@index([clientId, status])
+  @@index([status, validUntil])
+}
+
+model Policy {
+  id            String       @id @default(cuid())
+  clientId      String
+  client        Client       @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  quoteId       String?      @unique
+  quote         Quote?       @relation(fields: [quoteId], references: [id], onDelete: SetNull)
+  policyNumber  String       @unique
+  insurer       String
+  productType   ProductType
+  coverageAmount Decimal     @db.Decimal(14, 2)
+  premium       Decimal      @db.Decimal(14, 2)
+  startDate     DateTime
+  endDate       DateTime
+  status        PolicyStatus @default(ACTIVE)
+  renewedFromId String?
+  renewedFrom   Policy?      @relation("PolicyRenewal", fields: [renewedFromId], references: [id], onDelete: SetNull)
+  renewals      Policy[]     @relation("PolicyRenewal")
+  version       Int          @default(1)
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  alerts RenewalAlert[]
+
+  @@index([status, endDate])
+  @@index([clientId])
+}
+
+model RenewalAlert {
+  id             String      @id @default(cuid())
+  policyId       String
+  policy         Policy      @relation(fields: [policyId], references: [id], onDelete: Cascade)
+  dueDate        DateTime
+  channel        String      @default("EMAIL")
+  status         AlertStatus @default(PENDING)
+  attempts       Int         @default(0)
+  lastError      String?
+  sentAt         DateTime?
+  // Garante que o mesmo alerta nunca seja criado/enviado duas vezes.
+  idempotencyKey String      @unique
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  @@index([status, dueDate])
+}
+
+model ReportRun {
+  id             String       @id @default(cuid())
+  type           String // ex.: RENEWALS_NEXT_30_DAYS, PORTFOLIO_SUMMARY
+  status         ReportStatus @default(QUEUED)
+  params         Json         @default("{}")
+  result         Json?
+  totalItems     Int          @default(0)
+  processedItems Int          @default(0)
+  failedItems    Int          @default(0)
+  lastError      String?
+  idempotencyKey String       @unique
+  createdById    String
+  createdBy      User         @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  finishedAt     DateTime?
+
+  @@index([status, createdAt])
+}
+
+// Registro de jobs já processados: base da idempotência dos workers.
+model ProcessedJob {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  queue     String
+  jobName   String
+  createdAt DateTime @default(now())
+}
+
+// Dead-letter: jobs que esgotaram as retentativas, para inspeção manual.
+model FailedJob {
+  id             String   @id @default(cuid())
+  queue          String
+  jobName        String
+  payload        Json
+  error          String
+  attempts       Int
+  idempotencyKey String?  @unique
+  createdAt      DateTime @default(now())
+
+  @@index([queue, createdAt])
+}
